@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.lua-moon" path="/org/gnome/shell/extensions/lua-moon/">
+    <key name="image-source" type="s">
+      <choices><choice value="nasa"/><choice value="offline"/></choices>
+      <default>'nasa'</default>
+      <summary>Source of Moon wallpapers</summary>
+    </key>
+    <key name="automatic" type="b">
+      <default>true</default><summary>Update automatically</summary>
+    </key>
+    <key name="refresh-request" type="u">
+      <default>0</default><summary>Request an immediate refresh</summary>
+    </key>
+    <key name="status" type="s">
+      <default>''</default><summary>Latest update status</summary>
+    </key>
+    <key name="cached-hour" type="s">
+      <default>''</default><summary>Hour of the latest downloaded NASA frame</summary>
+    </key>
+    <key name="cached-slot" type="i">
+      <range min="-1" max="2"/>
+      <default>-1</default><summary>Slot holding the latest NASA frame</summary>
+    </key>
+    <key name="last-wallpaper" type="s">
+      <default>''</default><summary>Last wallpaper set by Lua Moon</summary>
+    </key>
+    <key name="original" type="a{ss}">
+      <default>{}</default><summary>Wallpaper settings to restore when disabled</summary>
+    </key>
+  </schema>
+</schemalist>

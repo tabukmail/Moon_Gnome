@@ -1,0 +1,10 @@
+{
+  "uuid": "moon@lua.ac",
+  "name": "Lua Moon",
+  "description": "Set the desktop wallpaper to the current Moon phase. Uses NASA's hourly north-up imagery by default and includes an offline phase mode. Keeps the current wallpaper if the next NASA frame is unavailable. No location access or external packages.",
+  "shell-version": [
+    "48"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.lua-moon",
+  "url": "https://github.com/tabukmail/Moon_Gnome"
+}

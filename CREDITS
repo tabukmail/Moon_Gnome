@@ -1,0 +1,15 @@
+Lua Moon (moon@lua.ac)
+
+Extension source: GPL-2.0-or-later. See COPYING.
+Online imagery: NASA Scientific Visualization Studio, Moon Phase and Libration.
+https://svs.gsfc.nasa.gov/gallery/moonphase/
+
+Offline phase artwork: rendered from NASA's public-domain CGI Moon Kit lunar
+surface map, LRO/LROC (NASA/GSFC/Arizona State University).
+https://svs.gsfc.nasa.gov/4720/
+
+The bundled timestamps were calculated using Astronomy Engine 2.1.19
+(Don Cross, MIT). Its software is not shipped with the extension.
+https://github.com/cosinekitty/astronomy
+
+Lua Moon is unofficial and has no affiliation with NASA or GNOME.
