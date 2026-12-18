@@ -5,7 +5,7 @@ import GLib from 'gi://GLib';
 import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {phaseIndex, utcHour} from './astronomy.js';
-import {fetchFrame, finishWith, newSession} from './nasa.js';
+import {fetchFrame, finishWith} from './nasa.js';
 
 const LIGHT = 'picture-uri';
 const DARK = 'picture-uri-dark';
@@ -55,7 +55,7 @@ export default class LuaMoonExtension extends Extension {
             this._settings.connect('changed::automatic', () => this._configureTimer()),
         ];
         this._networkSignal = this._network.connect('network-changed', (_monitor, available) => {
-            if (available && this._settings.get_boolean('automatic') && this._settings.get_string('image-source') === 'nasa')
+            if (available && !this._startupTimer && this._settings.get_boolean('automatic') && this._settings.get_string('image-source') === 'nasa')
                 this._request();
         });
         this._configureTimer();
@@ -63,10 +63,9 @@ export default class LuaMoonExtension extends Extension {
 
     disable() {
         this._stopTimer();
+        this._stopStartupTimer();
         if (this._cancellable)
             this._cancellable.cancel();
-        if (this._session)
-            this._session.abort();
         this._network.disconnect(this._networkSignal);
         for (const id of this._settingsSignals)
             this._settings.disconnect(id);
@@ -74,7 +73,6 @@ export default class LuaMoonExtension extends Extension {
         this._networkSignal = null;
         this._settingsSignals = null;
         this._network = null;
-        this._session = null;
         this._cancellable = null;
         this._cache = null;
         this._background = null;
@@ -88,8 +86,16 @@ export default class LuaMoonExtension extends Extension {
         }
     }
 
+    _stopStartupTimer() {
+        if (this._startupTimer) {
+            GLib.Source.remove(this._startupTimer);
+            this._startupTimer = null;
+        }
+    }
+
     _configureTimer() {
         this._stopTimer();
+        this._stopStartupTimer();
         if (!this._settings.get_boolean('automatic')) {
             if (this._cancellable)
                 this._cancellable.cancel();
@@ -97,7 +103,11 @@ export default class LuaMoonExtension extends Extension {
             return;
         }
         this._scheduleNextCheck();
-        this._request();
+        this._startupTimer = GLib.timeout_add_seconds(PRIORITY, 20, () => {
+            this._startupTimer = null;
+            this._request();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _scheduleNextCheck() {
@@ -108,12 +118,14 @@ export default class LuaMoonExtension extends Extension {
         this._timer = GLib.timeout_add_seconds(PRIORITY, delay, () => {
             this._timer = null;
             this._scheduleNextCheck();
-            this._request();
+            if (!this._startupTimer)
+                this._request();
             return GLib.SOURCE_REMOVE;
         });
     }
 
     _request() {
+        this._stopStartupTimer();
         if (this._cancellable)
             this._cancellable.cancel();
         const cancellable = new Gio.Cancellable();
@@ -155,7 +167,7 @@ export default class LuaMoonExtension extends Extension {
         const cache = this._cache;
         const slot = settings.get_int('cached-slot');
         if (slot >= 0 && settings.get_string('cached-hour') === stamp) {
-            const cached = cache.get_child('nasa-' + slot + '.jpg');
+            const cached = cache.get_child('nasa-4k-' + slot + '.jpg');
             if (await exists(cached, cancellable)) {
                 if (!cancellable.is_cancelled()) {
                     this._apply(cached.get_uri());
@@ -166,11 +178,9 @@ export default class LuaMoonExtension extends Extension {
         }
 
         settings.set_string('status', _('Checking NASA for an updated image…'));
-        if (!this._session)
-            this._session = newSession();
         let image;
         try {
-            image = await fetchFrame(this._session, stamp, cancellable);
+            image = await fetchFrame(this.dir.get_child('frame-worker.js').get_path(), stamp, cancellable);
         } catch (error) {
             if (!cancellable.is_cancelled())
                 settings.set_string('status', _('NASA image unavailable. The current wallpaper was kept.'));
@@ -183,8 +193,8 @@ export default class LuaMoonExtension extends Extension {
             return;
 
         const active = [LIGHT, DARK].map(key => this._background.get_string(key));
-        const nextSlot = [0, 1, 2].find(i => !active.includes(cache.get_child('nasa-' + i + '.jpg').get_uri()));
-        const file = cache.get_child('nasa-' + nextSlot + '.jpg');
+        const nextSlot = [0, 1, 2].find(i => !active.includes(cache.get_child('nasa-4k-' + i + '.jpg').get_uri()));
+        const file = cache.get_child('nasa-4k-' + nextSlot + '.jpg');
         await finishWith(
             callback => file.replace_contents_bytes_async(image, null, false, Gio.FileCreateFlags.PRIVATE, cancellable, callback),
             (source, result) => source.replace_contents_finish(result));

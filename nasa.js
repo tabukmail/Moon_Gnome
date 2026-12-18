@@ -2,13 +2,9 @@
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import GdkPixbuf from 'gi://GdkPixbuf';
-import Soup from 'gi://Soup?version=3.0';
 
-import {nasaFrames} from './astronomy.js';
-
-const HOST = 'svs.gsfc.nasa.gov';
-const WAIT = GLib.PRIORITY_DEFAULT;
+const PRIORITY = GLib.PRIORITY_DEFAULT;
+const MAX_JPEG = 6 * 1024 * 1024;
 
 export function finishWith(start, finish) {
     return new Promise((resolve, reject) => {
@@ -22,85 +18,36 @@ export function finishWith(start, finish) {
     });
 }
 
-async function download(session, url, limit, cancellable) {
-    const uri = GLib.Uri.parse(url, GLib.UriFlags.NONE);
-    if (uri.get_scheme() !== 'https' || uri.get_host() !== HOST || uri.get_userinfo())
-        throw new Error('Unexpected NASA URL');
-    const message = Soup.Message.new_from_uri('GET', uri);
-    message.add_flags(Soup.MessageFlags.NO_REDIRECT);
-    const stream = await finishWith(callback => session.send_async(message, WAIT, cancellable, callback),
-        (source, result) => source.send_finish(result));
+export async function fetchFrame(workerPath, stamp, cancellable) {
+    cancellable.set_error_if_cancelled();
+    const gjs = GLib.find_program_in_path('gjs');
+    if (!gjs)
+        throw new Error('GJS is required for the NASA frame worker');
+
+    // Keep codec loading and remote video seeks outside GNOME Shell.
+    const worker = Gio.Subprocess.new([gjs, '-m', workerPath, stamp],
+        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+    let exited = false;
+    const timeout = GLib.timeout_add_seconds(PRIORITY, 50, () => {
+        worker.force_exit();
+        return GLib.SOURCE_CONTINUE;
+    });
     try {
-        if (message.get_status() !== Soup.Status.OK)
-            throw new Error('NASA HTTP ' + message.get_status());
-        const length = message.get_response_headers().get_content_length();
-        if (length > limit)
-            throw new Error('NASA frame exceeds download limit');
-        const chunks = [];
-        let size = 0;
-        while (true) {
-            const bytes = await finishWith(
-                callback => stream.read_bytes_async(131072, WAIT, cancellable, callback),
-                (source, result) => source.read_bytes_finish(result));
-            if (bytes.get_size() === 0)
-                break;
-            size += bytes.get_size();
-            if (size > limit)
-                throw new Error('NASA frame exceeds download limit');
-            chunks.push(bytes.get_data());
-        }
-        const data = new Uint8Array(size);
-        let cursor = 0;
-        for (const chunk of chunks) {
-            data.set(chunk, cursor);
-            cursor += chunk.length;
-        }
-        return data;
+        const [ok, output] = await finishWith(
+            callback => worker.communicate_utf8_async(null, cancellable, callback),
+            (source, result) => source.communicate_utf8_finish(result));
+        exited = true;
+        if (!ok || !worker.get_successful() || !output || output.length > MAX_JPEG * 4 / 3 + 8)
+            throw new Error('Could not generate the NASA 4K still');
+        const image = GLib.base64_decode(output.trim());
+        if (image.length < 4 || image.length > MAX_JPEG ||
+            image[0] !== 0xff || image[1] !== 0xd8 ||
+            image[image.length - 2] !== 0xff || image[image.length - 1] !== 0xd9)
+            throw new Error('Invalid NASA wallpaper image');
+        return new GLib.Bytes(image);
     } finally {
-        await finishWith(callback => stream.close_async(WAIT, null, callback),
-            (source, result) => source.close_finish(result));
+        GLib.Source.remove(timeout);
+        if (!exited)
+            worker.force_exit();
     }
-}
-
-async function decode(data, width, height, cancellable) {
-    const input = Gio.MemoryInputStream.new_from_bytes(new GLib.Bytes(data));
-    return finishWith(
-        callback => GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(input, width, height, true, cancellable, callback),
-        (_object, result) => GdkPixbuf.Pixbuf.new_from_stream_finish(result));
-}
-
-export function newSession() {
-    return new Soup.Session({timeout: 25, user_agent: 'LuaMoon-GNOME/1.0'});
-}
-
-export async function fetchFrame(session, stamp, cancellable) {
-    const api = 'https://' + HOST + '/api/dialamoon/' + stamp;
-    const payload = JSON.parse(new TextDecoder().decode(await download(session, api, 131072, cancellable)));
-    const urls = nasaFrames(payload, stamp);
-    let frame;
-    try {
-        frame = await decode(await download(session, urls.full, 30 * 1024 * 1024, cancellable), 3840, 2160, cancellable);
-    } catch (error) {
-        if (cancellable.is_cancelled())
-            throw error;
-        // A stock GNOME image loader may lack TIFF decoding. Keep the same NASA hour.
-        frame = await decode(await download(session, urls.preview, 2 * 1024 * 1024, cancellable), 730, 730, cancellable);
-    }
-
-    const canvas = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, false, 8, 3840, 2160);
-    canvas.fill(0x000000ff);
-    const scale = frame.width === frame.height ? 1440 / frame.width : 1;
-    const width = Math.round(frame.width * scale);
-    const height = Math.round(frame.height * scale);
-    const x = Math.floor((canvas.width - width) / 2);
-    const y = Math.floor((canvas.height - height) / 2);
-    frame.composite(canvas, x, y, width, height, x, y, scale, scale, GdkPixbuf.InterpType.BILINEAR, 255);
-
-    const output = Gio.MemoryOutputStream.new_resizable();
-    await finishWith(
-        callback => canvas.save_to_streamv_async(output, 'jpeg', ['quality'], ['94'], cancellable, callback),
-        (_object, result) => GdkPixbuf.Pixbuf.save_to_stream_finish(result));
-    await finishWith(callback => output.close_async(WAIT, null, callback),
-        (source, result) => source.close_finish(result));
-    return output.steal_as_bytes();
 }
